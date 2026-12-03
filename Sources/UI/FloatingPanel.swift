@@ -170,6 +170,7 @@ public class FloatingPanel: NSPanel, NSDraggingDestination {
         self.isMovableByWindowBackground = false
         self.hidesOnDeactivate = false
         self.acceptsMouseMovedEvents = true
+        self.allowsToolTipsWhenApplicationIsInactive = true
 
         // Register window itself as a fallback dragging destination
         registerForDraggedTypes(supportedDragTypes)

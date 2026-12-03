@@ -65,18 +65,7 @@ public class DropProcessor {
                 urls.append(u)
             } else {
                 ShelfStore.shared.addItems(from: [u])
-                if ShelfStore.shared.autoCollapseAfterDrop {
-                    ShelfStore.shared.autoCollapseAfterDrop = false
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                        if !ShelfStore.shared.items.isEmpty {
-                            withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) {
-                                ShelfStore.shared.isCollapsed = true
-                            }
-                        } else {
-                            ShelfStore.shared.hidePanel(animated: true)
-                        }
-                    }
-                }
+                scheduleCollapseAfterDropIfNeeded()
                 return true
             }
         }
@@ -94,40 +83,39 @@ public class DropProcessor {
             }
             ShelfStore.shared.targetedAction = nil
 
-            if ShelfStore.shared.autoCollapseAfterDrop {
-                ShelfStore.shared.autoCollapseAfterDrop = false
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                    if !ShelfStore.shared.items.isEmpty {
-                        withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) {
-                            ShelfStore.shared.isCollapsed = true
-                        }
-                    } else {
-                        ShelfStore.shared.hidePanel(animated: true)
-                    }
-                }
-            }
+            scheduleCollapseAfterDropIfNeeded()
             return true
         }
 
         // 6. ONLY if no files exist anywhere, handle as text snippet
         if let text = pboard.string(forType: .string), !text.isEmpty {
             ShelfStore.shared.addTextSnippet(text: text)
-            if ShelfStore.shared.autoCollapseAfterDrop {
-                ShelfStore.shared.autoCollapseAfterDrop = false
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                    if !ShelfStore.shared.items.isEmpty {
-                        withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) {
-                            ShelfStore.shared.isCollapsed = true
-                        }
-                    } else {
-                        ShelfStore.shared.hidePanel(animated: true)
-                    }
-                }
-            }
+            scheduleCollapseAfterDropIfNeeded()
             return true
         }
 
         return false
+    }
+
+    private static func scheduleCollapseAfterDropIfNeeded(force: Bool = false) {
+        let shouldCollapse = force || ShelfStore.shared.autoCollapseAfterDrop || ShelfStore.shared.autoCollapseToEdgeTabOnDrop
+        ShelfStore.shared.autoCollapseAfterDrop = false
+        guard shouldCollapse else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            let store = ShelfStore.shared
+            guard store.section == .files,
+                  !store.isDraggingOverShelf,
+                  !store.isContentDragActive,
+                  store.pendingFilePromises == 0 else { return }
+            if !store.items.isEmpty {
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) {
+                    store.isCollapsed = true
+                    store.isPeekingFromEdgeTab = false
+                }
+            } else {
+                store.hidePanel(animated: true)
+            }
+        }
     }
 
     private static let promiseQueue: OperationQueue = {
@@ -146,12 +134,13 @@ public class DropProcessor {
             return false
         }
         let store = ShelfStore.shared
+        let shouldCollapse = store.autoCollapseAfterDrop || store.autoCollapseToEdgeTabOnDrop
         store.pendingFilePromises += 1
         store.autoCollapseAfterDrop = false
         store.panelController?.cancelMenuBarAutoDismissTimer()
         store.showPanel(animated: true)
         store.showStatus(message: "Preparing files from source app…")
-        let batch = PromiseBatch(receivers: receivers, destination: destination, action: action, view: view)
+        let batch = PromiseBatch(receivers: receivers, destination: destination, action: action, view: view, shouldCollapse: shouldCollapse)
         for receiver in receivers {
             receiver.receivePromisedFiles(atDestination: destination, options: [:], operationQueue: promiseQueue) { url, error in
                 DispatchQueue.main.async { batch.received(url, error: error) }
@@ -165,14 +154,16 @@ public class DropProcessor {
         let destination: URL
         let action: ActionType?
         weak var view: NSView?
+        let shouldCollapse: Bool
         var urls: [URL] = []
         var errors: [String] = []
         var completed = 0
-        init(receivers: [NSFilePromiseReceiver], destination: URL, action: ActionType?, view: NSView?) {
+        init(receivers: [NSFilePromiseReceiver], destination: URL, action: ActionType?, view: NSView?, shouldCollapse: Bool) {
             self.receivers = receivers
             self.destination = destination
             self.action = action
             self.view = view
+            self.shouldCollapse = shouldCollapse
         }
         func received(_ url: URL, error: Error?) {
             completed += 1
@@ -199,6 +190,7 @@ public class DropProcessor {
                     }
                 }
                 if self.urls.isEmpty { try? FileManager.default.removeItem(at: self.destination) }
+                else if self.shouldCollapse { DropProcessor.scheduleCollapseAfterDropIfNeeded(force: true) }
             }
         }
     }

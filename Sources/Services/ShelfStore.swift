@@ -57,6 +57,7 @@ public class ShelfStore: ObservableObject {
     @Published public var dockEdge: DockEdge = .right
     @Published public var autoShowOnDrag: Bool = true
     @Published public var shakeOnlyToShow: Bool = false
+    @Published public var autoCollapseToEdgeTabOnDrop: Bool = false
     @Published public var autoStackMultiple: Bool = false
     @Published public var useRefinedClassic: Bool = true
     @Published public var showActionGrid: Bool = true
@@ -89,6 +90,7 @@ public class ShelfStore: ObservableObject {
             self.autoShowOnDrag = defaults.bool(forKey: "autoShowOnDrag")
         }
         self.shakeOnlyToShow = defaults.bool(forKey: "shakeOnlyToShow")
+        self.autoCollapseToEdgeTabOnDrop = defaults.bool(forKey: "autoCollapseToEdgeTabOnDrop")
         if defaults.object(forKey: "useRefinedClassic") != nil {
             self.useRefinedClassic = defaults.bool(forKey: "useRefinedClassic")
         }
@@ -121,6 +123,7 @@ public class ShelfStore: ObservableObject {
         defaults.set(dockEdge.rawValue, forKey: "dockEdge")
         defaults.set(autoShowOnDrag, forKey: "autoShowOnDrag")
         defaults.set(shakeOnlyToShow, forKey: "shakeOnlyToShow")
+        defaults.set(autoCollapseToEdgeTabOnDrop, forKey: "autoCollapseToEdgeTabOnDrop")
         defaults.set(autoStackMultiple, forKey: "autoStackMultiple")
         defaults.set(showActionGrid, forKey: "showActionGrid")
         defaults.set(useRefinedClassic, forKey: "useRefinedClassic")

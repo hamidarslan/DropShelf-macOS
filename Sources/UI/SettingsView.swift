@@ -44,6 +44,7 @@ public struct SettingsView: View {
                             .foregroundColor(.secondary)
                     }
                     .buttonStyle(.plain)
+                    .help("Close Preferences")
                 }
                 .padding([.horizontal, .top], 18)
                 .padding(.bottom, 12)
@@ -147,6 +148,7 @@ public struct SettingsView: View {
 
                         Toggle("Automatically show shelf when dragging", isOn: $store.autoShowOnDrag)
                             .toggleStyle(.checkbox)
+                            .help("Show DropShelf automatically when you start dragging files or content.")
                             .onChange(of: store.autoShowOnDrag) { _ in store.savePreferences() }
 
                         Toggle("Require a shake to show the shelf", isOn: $store.shakeOnlyToShow)
@@ -155,16 +157,24 @@ public struct SettingsView: View {
                             .help("Off by default: the shelf appears as soon as a content drag starts. Turn on to summon it by shaking while dragging.")
                             .onChange(of: store.shakeOnlyToShow) { _ in store.savePreferences() }
 
+                        Toggle("Auto-collapse to edge tab after dropping files", isOn: $store.autoCollapseToEdgeTabOnDrop)
+                            .toggleStyle(.checkbox)
+                            .help("Automatically collapse the shelf into the small edge tab right after dropping files onto it.")
+                            .onChange(of: store.autoCollapseToEdgeTabOnDrop) { _ in store.savePreferences() }
+
                         Toggle("Automatically combine multiple files into a stack", isOn: $store.autoStackMultiple)
                             .toggleStyle(.checkbox)
+                            .help("Group multiple dropped files into a single stack card automatically.")
                             .onChange(of: store.autoStackMultiple) { _ in store.savePreferences() }
 
                         Toggle("Show Quick Action Grid (Zip, Path, Share, etc.)", isOn: $store.showActionGrid)
                             .toggleStyle(.checkbox)
+                            .help("Show the quick action buttons at the top of the shelf.")
                             .onChange(of: store.showActionGrid) { _ in store.savePreferences() }
 
                         Toggle("Play sound effects on drag & drop", isOn: $store.enableSoundEffects)
                             .toggleStyle(.checkbox)
+                            .help("Play subtle macOS sound effects for shelf actions.")
                             .onChange(of: store.enableSoundEffects) { _ in store.savePreferences() }
 
                         Toggle("Launch DropShelf at login", isOn: Binding(
@@ -172,6 +182,7 @@ public struct SettingsView: View {
                             set: { store.setLaunchAtLogin($0) }
                         ))
                         .toggleStyle(.checkbox)
+                        .help("Start DropShelf automatically when you log in to macOS.")
                     }
 
                     Divider()

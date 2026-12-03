@@ -332,4 +332,41 @@ for url in store.items.flatMap({ $0.fileURLs }) {
     check(try! String(contentsOf: url, encoding: .utf8) == url.lastPathComponent, "Extracted content is intact")
     try? fm.removeItem(at: url)
 }
+let tooltipPanel = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: 210, height: 520))
+check(tooltipPanel.allowsToolTipsWhenApplicationIsInactive, "Non-activating shelf panel enables hover tooltips while app is inactive")
+
+let savedAutoCollapse = UserDefaults.standard.object(forKey: "autoCollapseToEdgeTabOnDrop")
+defer {
+    if let savedAutoCollapse { UserDefaults.standard.set(savedAutoCollapse, forKey: "autoCollapseToEdgeTabOnDrop") }
+    else { UserDefaults.standard.removeObject(forKey: "autoCollapseToEdgeTabOnDrop") }
+    store.autoCollapseToEdgeTabOnDrop = UserDefaults.standard.bool(forKey: "autoCollapseToEdgeTabOnDrop")
+}
+store.items = []
+store.isCollapsed = false
+store.isDraggingOverShelf = false
+store.isContentDragActive = false
+store.autoCollapseAfterDrop = false
+store.autoCollapseToEdgeTabOnDrop = true
+store.savePreferences()
+check(UserDefaults.standard.bool(forKey: "autoCollapseToEdgeTabOnDrop"), "Auto-collapse on drop preference persists to UserDefaults")
+let autoCollapseDrag = DragInfoStub()
+defer { autoCollapseDrag.draggingPasteboard.releaseGlobally() }
+autoCollapseDrag.draggingPasteboard.clearContents()
+autoCollapseDrag.draggingPasteboard.writeObjects([original as NSURL])
+check(DropProcessor.handleDrop(sender: autoCollapseDrag), "Drop succeeds with auto-collapse enabled")
+RunLoop.main.run(until: Date().addingTimeInterval(0.45))
+check(store.isCollapsed && !store.items.isEmpty, "Shelf auto-collapses to edge tab after dropping a file when enabled")
+
+store.items = []
+store.isCollapsed = false
+store.autoCollapseToEdgeTabOnDrop = false
+store.savePreferences()
+let manualCollapseDrag = DragInfoStub()
+defer { manualCollapseDrag.draggingPasteboard.releaseGlobally() }
+manualCollapseDrag.draggingPasteboard.clearContents()
+manualCollapseDrag.draggingPasteboard.writeObjects([second as NSURL])
+check(DropProcessor.handleDrop(sender: manualCollapseDrag), "Drop succeeds with auto-collapse disabled")
+RunLoop.main.run(until: Date().addingTimeInterval(0.45))
+check(!store.isCollapsed && !store.items.isEmpty, "Shelf stays expanded after dropping a file when auto-collapse is disabled")
+store.items = []
 print("All \(checks) regression checks passed")

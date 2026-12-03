@@ -56,6 +56,7 @@ struct ClipboardHistoryView: View {
                     Spacer()
                     Button("Clear History") { clipboard.clear() }
                         .font(.system(size: 10)).disabled(clipboard.entries.isEmpty)
+                        .help("Clear all saved clipboard entries")
                 }
             }
         }

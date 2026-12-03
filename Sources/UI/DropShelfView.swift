@@ -170,6 +170,7 @@ public struct DropShelfView: View {
                 .background(RoundedRectangle(cornerRadius: 7).fill(store.section == section ? palette.selected : Color.clear))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
+        .help(section == .files ? "Show Files shelf" : "Show Clipboard history")
     }
 
     // MARK: - Header
@@ -335,6 +336,7 @@ public struct DropShelfView: View {
                 )
             }
             .buttonStyle(.plain)
+            .help("Copy Mode: duplicate files when dragging out")
 
             // Cut / Move Mode Button
             Button(action: {
@@ -372,6 +374,7 @@ public struct DropShelfView: View {
                 )
             }
             .buttonStyle(.plain)
+            .help("Cut Mode: move files from source when dragging out")
         }
         .padding(3)
         .background(
@@ -859,10 +862,12 @@ public class DragAllPillView: NSView, NSDraggingSource {
 
     public override init(frame frameRect: NSRect) {
         super.init(frame: NSRect(x: 0, y: 0, width: 72, height: 20))
+        self.toolTip = "Click and drag to drop all files on the shelf together"
     }
 
     public required init?(coder: NSCoder) {
         super.init(coder: coder)
+        self.toolTip = "Click and drag to drop all files on the shelf together"
     }
 
     public override func draw(_ dirtyRect: NSRect) {
