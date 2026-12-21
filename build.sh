@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
-SDK_PATH="${DROPSHELF_SDK:-$(xcrun --sdk macosx --show-sdk-path)}"
-# CLT 27's default SDK requires SwiftUI macros supplied only by full Xcode.
-if [[ -z "${DROPSHELF_SDK:-}" && -d /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk ]]; then
-    SDK_PATH=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
-fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/script/macos_toolchain.sh"
 APP_NAME="DropShelf"
 BUILD_ROOT="${DROPSHELF_BUILD_DIR:-${SCRIPT_DIR}}"
 mkdir -p "$BUILD_ROOT"
@@ -110,7 +106,7 @@ mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
 
 # 2. Compile Swift sources with optimizations
 echo "==> Compiling Swift sources..."
-DEVELOPER_DIR=/Library/Developer/CommandLineTools swiftc \
+xcrun --sdk macosx swiftc \
   -O \
   -module-cache-path /tmp/dropshelf-swift-modules \
   -target arm64-apple-macosx13.0 \
