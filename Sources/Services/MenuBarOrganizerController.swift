@@ -123,6 +123,10 @@ final class MenuBarOrganizerController: NSObject, ObservableObject {
     private var pause: MenuBarPause = .none
     private var menuOpen = false
     private var startupDeadline: Date?
+    // A temporary AX outage must not turn a verified manual hide into an
+    // indefinite pause. Limit recovery to one attempt per minute.
+    private var recoveryDeadline: Date?
+    private var lastTransientRecovery: Date?
     private var generation: UInt64 = 0
     private var layoutGeneration: UInt64 = 0
     private var applyEpoch: UInt64 = 0
@@ -200,6 +204,7 @@ final class MenuBarOrganizerController: NSObject, ObservableObject {
         settingsOpen = false
         guard isRunning else { return }
         generation &+= 1
+        recoveryDeadline = nil; lastTransientRecovery = nil
         cancelHide()
         pauseTask?.cancel(); pauseTask = nil
         observers.forEach { $0.0.removeObserver($0.1) }; observers.removeAll()
@@ -228,7 +233,7 @@ final class MenuBarOrganizerController: NSObject, ObservableObject {
     private func reveal(confirmingVisibilityTrial: Bool) {
         guard enabled && isRunning else { return }
         logger.info("Reveal requested; settingsOpen=\(self.settingsOpen, privacy: .public), arranging=\(self.isArranging, privacy: .public), confirming=\(confirmingVisibilityTrial, privacy: .public)")
-        startupDeadline = nil; cancelHide()
+        startupDeadline = nil; recoveryDeadline = nil; cancelHide()
         applyLayout(hidden: false, resumeAutoHideWhenVisible: true,
                     confirmsVisibilityTrial: confirmingVisibilityTrial)
     }
@@ -245,7 +250,7 @@ final class MenuBarOrganizerController: NSObject, ObservableObject {
         guard !requiresVisibilityConfirmation || allowsClosedSettingsTrial || runtime.allowsVisibilityTrial else {
             showSettings?(); return
         }
-        startupDeadline = nil; cancelHide(); pauseTask?.cancel(); pauseTask = nil
+        startupDeadline = nil; recoveryDeadline = nil; cancelHide(); pauseTask?.cancel(); pauseTask = nil
         pause = .none; updatePause()
         applyLayout(hidden: true, intent: intent)
     }
@@ -286,7 +291,8 @@ final class MenuBarOrganizerController: NSObject, ObservableObject {
         guard enabled && isRunning else { return }
         runtime.refreshCapabilities()
         if !hidingAvailable {
-            if hidden || isApplying { reveal() }
+            if recoveryDeadline != nil { recoverFromVerificationFailure() }
+            else if hidden || isApplying { reveal() }
             runtime.unregisterShortcut(); shortcutAvailable = false
             shortcutMessage = "Enable menu bar verification to use the shortcut"
         } else if shortcutEnabled && !shortcutAvailable && !conflictingOrganizerRunning {
@@ -382,12 +388,46 @@ final class MenuBarOrganizerController: NSObject, ObservableObject {
     }
     private func scheduleAutoHide() {
         cancelHide()
+        if recoveryDeadline != nil && (!hidingAvailable || runtime.conflictingOrganizerRunning) {
+            recoverFromVerificationFailure()
+            return
+        }
         guard enabled, isRunning, hidingAvailable, hasCompletedSetup, !requiresVisibilityConfirmation, !hidden, !isArranging,
               !isApplying, !settingsOpen, !pause.isActive(at: now()) else { return }
-        if let startupDeadline {
+        if let deadline = recoveryDeadline {
+            if now() >= deadline { recoverFromVerificationFailure(); return }
+            scheduleTransientRecovery(deadline: deadline, after: min(15, deadline.timeIntervalSince(now())))
+        } else if let startupDeadline {
             scheduleHide(after: max(0.1, startupDeadline.timeIntervalSince(now())), startup: true)
         } else if autoHide { scheduleHide(after: delay, startup: false) }
     }
+    private func scheduleTransientRecovery(deadline: Date, after seconds: Double) {
+        cancelHide()
+        let epoch = generation, layoutEpoch = layoutGeneration
+        hideTask = schedule(seconds) { [weak self] in
+            guard let self, self.generation == epoch, self.layoutGeneration == layoutEpoch,
+                  self.recoveryDeadline == deadline, self.enabled, self.isRunning,
+                  !self.hidden, !self.isApplying, !self.settingsOpen, !self.isArranging,
+                  !self.pause.isActive(at: self.now()) else { return }
+            self.refreshVisibilityRequirement()
+            guard self.recoveryDeadline == deadline, self.hasCompletedSetup,
+                  !self.requiresVisibilityConfirmation, self.hidingAvailable,
+                  !self.runtime.conflictingOrganizerRunning,
+                  self.now() < deadline else {
+                self.recoverFromVerificationFailure()
+                return
+            }
+            if self.menuOpen || !self.runtime.allowsHiding() {
+                self.scheduleTransientRecovery(deadline: deadline, after: 5)
+                return
+            }
+            self.recoveryDeadline = nil
+            self.lastTransientRecovery = self.now()
+            self.logger.notice("Retrying previously verified hidden menu bar layout after temporary verification failure")
+            self.hide()
+        }
+    }
+
     private func scheduleHide(after seconds: Double, startup: Bool) {
         cancelHide()
         let epoch = generation, layoutEpoch = layoutGeneration
@@ -469,7 +509,7 @@ final class MenuBarOrganizerController: NSObject, ObservableObject {
             logger.info("Menu bar layout confirmation invalidated")
             hasVisibilityTrial = false; hasCompletedSetup = false
             defaults.set(false, forKey: "organizer.hasCompletedSetup")
-            startupDeadline = nil; cancelHide()
+            startupDeadline = nil; recoveryDeadline = nil; cancelHide()
             applyLayout(hidden: false)
         }
         updateStatus()
@@ -481,12 +521,24 @@ final class MenuBarOrganizerController: NSObject, ObservableObject {
         hasVisibilityTrial = false
         reveal()
     }
-    func recoverFromVerificationFailure() {
+    func recoverFromVerificationFailure(retryTransient: Bool = false) {
         guard enabled, isRunning else { return }
+        let current = now()
+        let mayRetry = retryTransient && hidden && activeHideIntent == .ordinary &&
+            hasCompletedSetup && !requiresVisibilityConfirmation && !settingsOpen && !isArranging &&
+            hidingAvailable && !runtime.conflictingOrganizerRunning && !pause.isActive(at: current) &&
+            (lastTransientRecovery.map { current.timeIntervalSince($0) >= 60 } ?? true)
         pauseTask?.cancel(); pauseTask = nil
-        pause = .untilResumed
+        pause = mayRetry ? .none : .untilResumed
         updatePause()
         reveal()
+        if mayRetry {
+            lastTransientRecovery = current
+            let deadline = current.addingTimeInterval(60)
+            recoveryDeadline = deadline
+            scheduleTransientRecovery(deadline: deadline, after: 15)
+            updateStatus()
+        }
     }
     func rejectVisibilityTrial() {
         hasVisibilityTrial = false
@@ -500,7 +552,8 @@ final class MenuBarOrganizerController: NSObject, ObservableObject {
         if conflictingOrganizerRunning {
             runtime.unregisterShortcut(); shortcutAvailable = false
             shortcutMessage = "Shortcut held while Hidebar is running"
-            if hidden { reveal() }
+            if recoveryDeadline != nil { recoverFromVerificationFailure() }
+            else if hidden { reveal() }
         } else {
             conflictQuitMessage = ""
             if wasConflicting && enabled && isRunning {
@@ -543,6 +596,7 @@ final class MenuBarOrganizerController: NSObject, ObservableObject {
         }
         guard enabled && isRunning else { statusMessage = enabled ? "Organizer starts when DropShelf is ready" : "Menu bar organizer is off"; return }
         if let reason = hidingUnavailableReason { statusMessage = reason }
+        else if recoveryDeadline != nil { statusMessage = "Temporarily visible; checking whether icons can be hidden again" }
         else if !runtime.conflictMessage.isEmpty { statusMessage = runtime.conflictMessage }
         else if isApplying { statusMessage = "Checking menu bar controls…" }
         else if requiresVisibilityConfirmation {

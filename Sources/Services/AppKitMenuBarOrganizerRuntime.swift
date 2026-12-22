@@ -232,7 +232,8 @@ final class AppKitMenuBarOrganizerRuntime: MenuBarOrganizerRuntime {
         button.toolTip = label
     }
 
-    private func finishNativeFailure(_ message: String, evidence: MenuBarControlInspectionResult? = nil) {
+    private func finishNativeFailure(_ message: String, evidence: MenuBarControlInspectionResult? = nil,
+                                     retryTransient: Bool = false) {
         if let evidence { logInspection(evidence, context: "recovery", persistent: true) }
         logger.notice("Restoring menu bar icons; saved setup preserved")
         layoutMessage = message
@@ -240,7 +241,7 @@ final class AppKitMenuBarOrganizerRuntime: MenuBarOrganizerRuntime {
         revealNative()
         cancelPending()
         guardPolicy.reset()
-        controller?.recoverFromVerificationFailure()
+        controller?.recoverFromVerificationFailure(retryTransient: retryTransient)
     }
 
     private func logInspection(_ result: MenuBarControlInspectionResult, context: String, persistent: Bool = false) {
@@ -286,7 +287,8 @@ final class AppKitMenuBarOrganizerRuntime: MenuBarOrganizerRuntime {
                     switch self.guardPolicy.observe(observation, at: ProcessInfo.processInfo.systemUptime) {
                     case .keepHidden: break
                     case .revealPreservingSetup:
-                        self.finishNativeFailure("Menu bar verification is temporarily unavailable. Your layout is saved; click the arrow to retry.", evidence: result)
+                        self.finishNativeFailure("Menu bar verification is temporarily unavailable. Your layout is saved; click the arrow to retry.", evidence: result,
+                            retryTransient: result.reachability == .indeterminate)
                     case .revealForControlLoss:
                         self.finishNativeFailure("Icons were restored because the arrow could not be reached. Your setup is saved; check the divider position.", evidence: result)
                     }
