@@ -376,8 +376,9 @@ let intentRuntime = TestRuntime()
 intentRuntime.requiresVisibilityConfirmation = true
 intentRuntime.requiresDedicatedArrow = true
 intentRuntime.allowsVisibilityTrial = true
+let intentScheduler = TestScheduler()
 let intentController = MenuBarOrganizerController(defaults: intentDefaults, runtime: intentRuntime,
-    now: { now }, schedule: TestScheduler().schedule)
+    now: { now }, schedule: intentScheduler.schedule)
 intentController.configure(anchor: anchor) {}
 
 intentController.hide(intent: .settingsTrial)
@@ -418,6 +419,60 @@ check(!intentController.hidden && intentController.isPaused && intentController.
       intentDefaults.string(forKey: "organizer.visibilityConfirmation") == confirmedScope,
       "runtime guard recovery reveals and pauses without discarding confirmed setup")
 
+// Observed Build 72 regression: a confirmed hidden layout experienced an
+// indeterminate AX read and was permanently paused, even with auto-hide off.
+intentController.toggleFromMenuBarControl()
+let timersBeforeRecovery = intentScheduler.entries.count
+intentController.recoverFromVerificationFailure(retryTransient: true)
+check(!intentController.hidden && !intentController.isPaused &&
+      intentScheduler.entries.count == timersBeforeRecovery + 1,
+      "temporary watchdog failure restores safely and schedules recovery of manual hidden intent")
+now = now.addingTimeInterval(15)
+intentScheduler.fireLast()
+check(intentController.hidden && !intentController.isPaused,
+      "successful fresh verification re-hides even when automatic hiding is off")
+intentController.recoverFromVerificationFailure(retryTransient: true)
+check(!intentController.hidden && intentController.isPaused,
+      "a second failure immediately after retry pauses instead of flashing repeatedly")
+intentController.toggleFromMenuBarControl()
+now = now.addingTimeInterval(120)
+intentController.recoverFromVerificationFailure(retryTransient: true)
+check(!intentController.isPaused, "a later independent transient failure may retry")
+let staleRetry = intentScheduler.entries.last!.action
+intentController.pauseHiding(seconds: nil)
+staleRetry()
+check(!intentController.hidden && intentController.isPaused,
+      "explicit keep-visible cancels a pending transient retry")
+
+intentController.toggleFromMenuBarControl()
+now = now.addingTimeInterval(120)
+intentController.recoverFromVerificationFailure(retryTransient: true)
+intentRuntime.canHide = false
+now = now.addingTimeInterval(15)
+intentScheduler.fireLast()
+check(!intentController.hidden && intentScheduler.entries.last?.seconds == 5,
+      "recovery waits while the menu bar is in use")
+intentRuntime.canHide = true
+now = now.addingTimeInterval(5)
+intentScheduler.fireLast()
+check(intentController.hidden, "recovery retries after the menu bar becomes idle")
+now = now.addingTimeInterval(120)
+intentController.recoverFromVerificationFailure(retryTransient: true)
+intentRuntime.canHide = false
+now = now.addingTimeInterval(60)
+intentScheduler.fireLast()
+check(!intentController.hidden && intentController.isPaused,
+      "persistent busy state exhausts the bounded retry rather than looping")
+intentRuntime.canHide = true
+intentController.toggleFromMenuBarControl()
+now = now.addingTimeInterval(120)
+intentController.recoverFromVerificationFailure(retryTransient: true)
+intentRuntime.hidingUnavailableReason = "Permission revoked"
+intentController.refreshCapabilities()
+check(!intentController.hidden && intentController.isPaused,
+      "permission loss during pending recovery cancels it and pauses")
+intentRuntime.hidingUnavailableReason = nil
+intentController.refreshCapabilities()
 let capabilitySuite = suite + ".capability-refresh"
 let capabilityDefaults = UserDefaults(suiteName: capabilitySuite)!
 defer { capabilityDefaults.removePersistentDomain(forName: capabilitySuite) }
