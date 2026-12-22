@@ -58,6 +58,7 @@ public struct ShelfItemCardView: View {
 
     private var dragLayer: some View {
         InteractiveCardDragRepresentable(
+            tooltip: item.title,
             urlsProvider: {
                 if isSelected {
                     return store.allSelectedURLs()
@@ -364,6 +365,7 @@ public struct ShelfItemCardView: View {
 // MARK: - Native AppKit Multi-File Drag & Selection Bridge
 
 public struct InteractiveCardDragRepresentable: NSViewRepresentable {
+    var tooltip: String?
     var urlsProvider: () -> [URL]
     var previewProvider: (() -> NSImage?)?
     var onClicked: (_ isCommand: Bool, _ isShift: Bool) -> Void
@@ -371,6 +373,7 @@ public struct InteractiveCardDragRepresentable: NSViewRepresentable {
 
     public func makeNSView(context: Context) -> InteractiveCardDragView {
         let view = InteractiveCardDragView()
+        view.toolTip = tooltip
         view.previewProvider = previewProvider
         view.urlsProvider = urlsProvider
         view.onClicked = onClicked
@@ -379,6 +382,7 @@ public struct InteractiveCardDragRepresentable: NSViewRepresentable {
     }
 
     public func updateNSView(_ nsView: InteractiveCardDragView, context: Context) {
+        nsView.toolTip = tooltip
         nsView.previewProvider = previewProvider
         nsView.urlsProvider = urlsProvider
         nsView.onClicked = onClicked
