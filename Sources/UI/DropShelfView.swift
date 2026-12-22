@@ -701,33 +701,34 @@ public struct DropShelfView: View {
                     .help("Deselect all")
                 }
             } else if store.items.count > 1 {
-                Button(action: {
-                    withAnimation(.easeInOut(duration: 0.15)) {
-                        store.selectAll()
-                    }
-                }) {
-                    Text("Select All")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundColor(isLight ? Color.black.opacity(0.65) : Color.white.opacity(0.65))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3.5)
-                        .background(
-                            Capsule().fill(isLight ? Color.black.opacity(0.06) : Color.white.opacity(0.08))
-                        )
-                        .overlay(
-                            Capsule().stroke(
-                                isLight ? Color.black.opacity(0.12) : Color.white.opacity(0.12),
-                                lineWidth: 0.5
-                            )
-                        )
-                }
-                .buttonStyle(.plain)
-                .help("Select all items (Cmd+A)")
+                selectAllButton
             }
         }
         .padding(.horizontal, 14)
         .padding(.top, 4)
         .padding(.bottom, 2)
+    }
+
+    private var selectAllButton: some View {
+        let labelColor = (isLight ? Color.black : Color.white).opacity(0.65)
+        let backgroundColor = isLight ? Color.black.opacity(0.06) : Color.white.opacity(0.08)
+        let borderColor = (isLight ? Color.black : Color.white).opacity(0.12)
+
+        return Button {
+            withAnimation(.easeInOut(duration: 0.15)) {
+                store.selectAll()
+            }
+        } label: {
+            Text("Select All")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundColor(labelColor)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3.5)
+                .background(Capsule().fill(backgroundColor))
+                .overlay(Capsule().stroke(borderColor, lineWidth: 0.5))
+        }
+        .buttonStyle(.plain)
+        .help("Select all items (Cmd+A)")
     }
 
     private var emptyStateDropTarget: some View {
