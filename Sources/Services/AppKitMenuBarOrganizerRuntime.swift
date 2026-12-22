@@ -23,6 +23,7 @@ final class AppKitMenuBarOrganizerRuntime: MenuBarOrganizerRuntime {
     private var arrangementMonitor: Any?
     private var guardPolicy = MenuBarGuardPolicy()
     private var lastGuardDiagnostic: String?
+    private var lastVerifiedArrowFrame: CGRect?
     private let logger = Logger(subsystem: "com.dropshelf.macos", category: "MenuBar")
     var requiresAccessibilityVerification: Bool { modern }
     var requiresDedicatedArrow: Bool { modern }
@@ -118,7 +119,7 @@ final class AppKitMenuBarOrganizerRuntime: MenuBarOrganizerRuntime {
         runEpoch &+= 1
         layoutEpoch &+= 1
         cancelPending()
-        guardPolicy.reset(); lastGuardDiagnostic = nil
+        guardPolicy.reset(); lastGuardDiagnostic = nil; lastVerifiedArrowFrame = nil
         guardTimer?.invalidate(); guardTimer = nil
         if let arrangementMonitor { NSEvent.removeMonitor(arrangementMonitor) }; arrangementMonitor = nil
         unregisterShortcut()
@@ -131,7 +132,7 @@ final class AppKitMenuBarOrganizerRuntime: MenuBarOrganizerRuntime {
         layoutEpoch &+= 1
         let epoch = layoutEpoch
         cancelPending()
-        guardPolicy.reset(); lastGuardDiagnostic = nil
+        guardPolicy.reset(); lastGuardDiagnostic = nil; lastVerifiedArrowFrame = nil
         guardTimer?.invalidate(); guardTimer = nil
         guard modern else { completion(applyLegacy(hidden: hidden, separateToggle: separateToggle)); return }
         if self.separateToggle?.isVisible == false { self.separateToggle?.isVisible = true }
@@ -198,7 +199,7 @@ final class AppKitMenuBarOrganizerRuntime: MenuBarOrganizerRuntime {
             let callback = self.pendingCompletion; self.pendingCompletion = nil
             callback?(true)
             guard self.layoutEpoch == epoch else { return }
-            self.startGuard(epoch: epoch)
+            self.startGuard(epoch: epoch, verifiedArrow: result.reliable ? result.arrowFrame : nil)
             if intent == .settingsTrial {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
                     guard let self, self.layoutEpoch == epoch, self.controller?.hidden == true else { return }
@@ -254,17 +255,19 @@ final class AppKitMenuBarOrganizerRuntime: MenuBarOrganizerRuntime {
         }
     }
 
-    private func startGuard(epoch: UInt64) {
-        guardPolicy.reset(); lastGuardDiagnostic = nil
+    private func startGuard(epoch: UInt64, verifiedArrow: CGRect?) {
+        guardPolicy.reset(); lastGuardDiagnostic = nil; lastVerifiedArrowFrame = verifiedArrow
         let timer = Timer(timeInterval: 0.75, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.layoutEpoch == epoch, self.controller?.hidden == true,
                       self.inspection == nil else { return }
                 guard NSMenu.menuBarVisible() else { self.guardPolicy.reset(); return }
-                self.inspection = self.monitor.inspect(expected: self.controlIDs, mode: .collapsed) { [weak self] result in
+                self.inspection = self.monitor.inspect(expected: self.controlIDs, mode: .collapsed,
+                    previouslyVerifiedArrow: self.lastVerifiedArrowFrame) { [weak self] result in
                     guard let self, self.layoutEpoch == epoch else { return }
                     self.inspection = nil
                     guard NSMenu.menuBarVisible() else { self.guardPolicy.reset(); return }
+                    if result.reliable, let frame = result.arrowFrame { self.lastVerifiedArrowFrame = frame }
                     let diagnostic = "\(result.reachability)|\(result.reason)|\(result.diagnostic.stage.rawValue)|\(result.diagnostic.axError ?? 0)"
                     if diagnostic != self.lastGuardDiagnostic {
                         if result.reachability != .reachable || self.lastGuardDiagnostic != nil {

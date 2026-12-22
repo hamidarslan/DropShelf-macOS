@@ -126,5 +126,24 @@ for evidence in [partial, missing, displaced, ambiguous, denied, systemDivider, 
     }
 }
 
+// A live hit on the previously verified arrow is sufficient for the periodic guard;
+// no cached geometry alone, other control, popup, or expanded-layout trial is accepted.
+for mode in [MenuBarControlInspectionMode.expanded, .collapsed] {
+    for hit in [MenuBarControlHitEvidence.ownControl, .otherControl, .differentHostControl, .overlay, .unavailable] {
+        let evidence = MenuBarControlClassificationEvidence(authorized: true, tree: .previouslyVerifiedArrow,
+            geometry: .valid, applicationHit: .unavailable, systemHit: hit)
+        check(MenuBarControlClassifier.classify(evidence, mode: mode),
+              mode == .collapsed && hit == .ownControl ? .reachable : .indeterminate,
+              "collapsed guard accepts only a current exact system hit on a verified frame: \(mode) \(hit)")
+    }
+}
+let missingCachedGeometry = MenuBarControlClassificationEvidence(authorized: true, tree: .previouslyVerifiedArrow,
+    geometry: .unavailable, applicationHit: .unavailable, systemHit: .ownControl)
+check(MenuBarControlClassifier.classify(missingCachedGeometry, mode: .collapsed), .indeterminate,
+      "no positive cached-frame proof without valid current geometry")
+let unauthorizedCachedHit = MenuBarControlClassificationEvidence(authorized: false, tree: .previouslyVerifiedArrow,
+    geometry: .valid, applicationHit: .unavailable, systemHit: .ownControl)
+check(MenuBarControlClassifier.classify(unauthorizedCachedHit, mode: .collapsed), .unauthorized,
+      "revoked permission cannot be bypassed by a previous frame")
 if failures > 0 { exit(1) }
 print("MenuBarControlMonitor classification tests passed")

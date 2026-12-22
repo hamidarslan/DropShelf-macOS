@@ -37,6 +37,7 @@ public struct EdgeTabView: View {
                 )
             }
             .buttonStyle(.plain)
+            .help("Expand DropShelf (\(store.totalFileCount) item\(store.totalFileCount == 1 ? "" : "s"))")
             .onHover { hovering in
                 withAnimation(.easeInOut(duration: 0.15)) {
                     isHovering = hovering

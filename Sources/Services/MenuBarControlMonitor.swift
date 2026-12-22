@@ -55,6 +55,7 @@ struct MenuBarControlInspectionDiagnostic: Equatable, Sendable {
 
 enum MenuBarControlTreeEvidence: Equatable, Sendable {
     case complete(arrowCount: Int, dividerCount: Int)
+    case previouslyVerifiedArrow
     case partial
 }
 
@@ -87,6 +88,12 @@ enum MenuBarControlClassifier {
     static func classify(_ evidence: MenuBarControlClassificationEvidence,
                          mode: MenuBarControlInspectionMode) -> MenuBarControlReachability {
         guard evidence.authorized else { return .unauthorized }
+        if evidence.tree == .previouslyVerifiedArrow {
+            // A fresh system hit on an exact known arrow proves access independently of
+            // unrelated MenuBarAgent tree nodes. This is only for the already-hidden guard.
+            return mode == .collapsed && evidence.geometry == .valid && evidence.systemHit == .ownControl
+                ? .reachable : .indeterminate
+        }
         guard case .complete(let arrowCount, let dividerCount) = evidence.tree else { return .indeterminate }
         if arrowCount == 0 { return .indeterminate }
         guard arrowCount == 1 else { return .indeterminate }
@@ -186,6 +193,7 @@ final class MenuBarControlMonitor {
         let mode: MenuBarControlInspectionMode
         let regions: [MenuBarRegion]
         let startedAt: TimeInterval
+        let previouslyVerifiedArrow: CGRect?
     }
 
     private final class RequestState: @unchecked Sendable {
@@ -218,6 +226,7 @@ final class MenuBarControlMonitor {
 
     @discardableResult
     func inspect(expected: MenuBarControlExpectedIDs, mode: MenuBarControlInspectionMode,
+                 previouslyVerifiedArrow: CGRect? = nil,
                  completion: @escaping @MainActor @Sendable (MenuBarControlInspectionResult) -> Void) -> MenuBarControlInspectionRequest {
         generation &+= 1
         let requestID = generation
@@ -244,7 +253,7 @@ final class MenuBarControlMonitor {
         }
         let work = Work(requestID: requestID, processID: agents[0].processIdentifier,
             expected: expected, mode: mode, regions: Self.menuBarRegions(),
-            startedAt: ProcessInfo.processInfo.systemUptime)
+            startedAt: ProcessInfo.processInfo.systemUptime, previouslyVerifiedArrow: previouslyVerifiedArrow)
         queue.async { [weak self] in
             let result = Self.perform(work: work, state: state)
             DispatchQueue.main.async { [weak self] in
@@ -320,6 +329,31 @@ final class MenuBarControlMonitor {
             return uncertain(work, reason: .partialRead, stage: .systemHitTest, error: systemTimeout)
         }
 
+        // Periodic checks should not enumerate the whole MenuBarAgent hierarchy when the
+        // previously verified arrow is still physically reachable. Never use a cached
+        // rectangle as proof: require a fresh exact system hit in a current display region.
+        if work.mode == .collapsed, let arrow = work.previouslyVerifiedArrow,
+           arrow.width > 0, arrow.height > 0,
+           [arrow.minX, arrow.minY, arrow.width, arrow.height].allSatisfy(\.isFinite),
+           !state.isCancelled, ProcessInfo.processInfo.systemUptime <= deadline {
+            let regions = work.regions.filter { $0.contains(arrow) }
+            if regions.count == 1 {
+                let hit = hitTest(root: systemWide, point: CGPoint(x: arrow.midX, y: arrow.midY),
+                    expectedID: work.expected.arrow, differentControlID: work.expected.divider,
+                    hostProcessID: work.processID, deadline: deadline, detectOverlay: true)
+                let evidence = MenuBarControlClassificationEvidence(authorized: AXIsProcessTrusted(),
+                    tree: .previouslyVerifiedArrow, geometry: .valid,
+                    applicationHit: .unavailable, systemHit: hit.evidence)
+                if !state.isCancelled, ProcessInfo.processInfo.systemUptime <= deadline,
+                   MenuBarControlClassifier.classify(evidence, mode: .collapsed) == .reachable {
+                    return result(work, arrowFrame: arrow, menuBarFrame: regions[0].frame,
+                        reachability: .reachable, reason: .verified, stage: .systemHitTest,
+                        hitProcessID: hit.processID)
+                }
+            }
+        }
+        // If the arrow moved, a popup obscures it, or the direct probe fails, use the
+        // complete inspection. Unknown and confirmed-loss handling remains unchanged.
         var entryRoots: [AXUIElement] = [application]
         switch elementAttribute(kAXExtrasMenuBarAttribute as String, element: application) {
         case .value(let extras): appendIfUnique(extras, to: &entryRoots)
@@ -352,6 +386,7 @@ final class MenuBarControlMonitor {
         var visited = 0
         var arrowMatches: [AXUIElement] = []
         var dividerMatches: [AXUIElement] = []
+        var firstSkippedError: AXError?
         let maxNodes = 256
         let maxDepth = 8
 
@@ -371,7 +406,9 @@ final class MenuBarControlMonitor {
                 if identifier == work.expected.divider { dividerMatches.append(element) }
             case .absent: break
             case .failure(let error):
-                return uncertain(work, reason: .partialRead, stage: .tree, error: error)
+                // Some MenuBarAgent nodes (e.g. other apps' items) refuse reads on newer macOS.
+                // Skip them instead of failing the whole inspection.
+                if firstSkippedError == nil { firstSkippedError = error }
             }
             if arrowMatches.count > 1 || dividerMatches.count > 1 {
                 return result(work, reachability: .indeterminate, reason: .identifierDuplicated, stage: .tree)
@@ -381,7 +418,8 @@ final class MenuBarControlMonitor {
             case .value(let value): children = value
             case .absent: children = []
             case .failure(let error):
-                return uncertain(work, reason: .partialRead, stage: .tree, error: error)
+                if firstSkippedError == nil { firstSkippedError = error }
+                children = []
             }
             if depth >= maxDepth {
                 guard children.isEmpty else { return uncertain(work, reason: .treeLimitReached, stage: .tree) }
@@ -403,6 +441,9 @@ final class MenuBarControlMonitor {
             MenuBarControlClassificationEvidence(authorized: true, tree: tree, geometry: .unavailable,
                 applicationHit: .unavailable, systemHit: .unavailable), mode: work.mode)
         if arrowMatches.isEmpty || (work.mode == .expanded && dividerMatches.isEmpty) {
+            if let firstSkippedError {
+                return uncertain(work, reason: .partialRead, stage: .tree, error: firstSkippedError)
+            }
             return result(work, reachability: countClassification, reason: .identifierMissing, stage: .tree)
         }
         guard arrowMatches.count == 1,
