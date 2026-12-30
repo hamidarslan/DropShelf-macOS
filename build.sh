@@ -100,6 +100,18 @@ echo "==> Building ${APP_NAME}.app..."
 bash "${SCRIPT_DIR}/Tests/check-model-free.sh" "${SCRIPT_DIR}/Resources"
 verify_compression_source_manifest "${SCRIPT_DIR}/Resources/CompressionTools"
 
+# Refuse to package missing/stale redistribution notices before compiling.
+NOTICE_DIR="${SCRIPT_DIR}/Resources/CompressionTools/licenses"
+OXIPNG_NOTICE_VERSION="${COMPRESSION_TOOL_VERSIONS[2]}"
+NOTICE_TEXT="$NOTICE_DIR/oxipng-${OXIPNG_NOTICE_VERSION}-dependency-notices.txt"
+NOTICE_INDEX="$NOTICE_DIR/oxipng-${OXIPNG_NOTICE_VERSION}-dependency-inventory.json"
+for notice in "${SCRIPT_DIR}/LICENSE" "$NOTICE_DIR/qpdf-NOTICE.md" "$NOTICE_DIR/libjpeg-turbo-README.ijg" "$NOTICE_TEXT" "$NOTICE_INDEX" "${SCRIPT_DIR}/Resources/ModelLicenses/BiRefNet-Artifact.txt" "${SCRIPT_DIR}/Resources/ModelLicenses/BiRefNet-Upstream-Code.txt"; do
+    test -s "$notice" || { echo "Missing license or notice: $notice" >&2; exit 1; }
+done
+notice_expected="$(plutil -extract noticeFileSHA256 raw -o - "$NOTICE_INDEX")"
+notice_actual="$(shasum -a 256 "$NOTICE_TEXT" | awk '{print $1}')"
+[[ "$notice_actual" == "$notice_expected" ]] || { echo "Oxipng dependency notice integrity mismatch." >&2; exit 1; }
+
 # 1. Clean previous build
 rm -rf "${APP_BUNDLE}"
 mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
@@ -129,6 +141,9 @@ xcrun --sdk macosx swiftc \
 echo "==> Copying Info.plist and Resources..."
 cp "${SCRIPT_DIR}/Resources/Info.plist" "${CONTENTS_DIR}/Info.plist"
 cp -R "${SCRIPT_DIR}/Resources/"* "${RESOURCES_DIR}/" || true
+# Preserve the project MIT license in distributed app bundles.
+cp "${SCRIPT_DIR}/LICENSE" "${RESOURCES_DIR}/LICENSE"
+
 # Keep developer artwork notes out of the application bundle.
 rm -f "${RESOURCES_DIR}/RefinedIcons/README.md"
 chmod +x "${RESOURCES_DIR}/dropshelf" || true

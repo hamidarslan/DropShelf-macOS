@@ -24,7 +24,7 @@ Start dragging a file and DropShelf appears. Keep files, clipboard, image/PDF to
 
 DropShelf combines low-level macOS system APIs with modern declarative user interface components:
 
-- **Permissionless Drag and Shake Monitoring**: Combines real-time pasteboard event notifications, hardware cursor velocity analysis, and directional reversal detection to reliably track drag and shake gestures across any application without requiring invasive macOS Accessibility permissions.
+- **Permissionless Drag and Shake Monitoring**: Combines real-time pasteboard event notifications, hardware cursor velocity analysis, and directional reversal detection to detect supported drag and shake gestures without requiring Accessibility permissions.
 - **Floating Panel Architecture**: Employs an `NSPanel` configured with non-activating panel styles, floating window levels, and full-screen auxiliary collection behaviors to ensure it remains accessible across all macOS spaces without interrupting active applications.
 - **Native Multi-Item Drag Sessions**: Implements custom AppKit `NSDraggingSource` and `NSViewRepresentable` bridges to support multi-file drag operations that natively integrate with Finder, Mail, Terminal, and third-party applications.
 - **Glassmorphic Presentation**: Rendered using AppKit's `NSVisualEffectView` backing layers, specular highlights, and fluid spring animations.
@@ -202,9 +202,9 @@ DropShelf provides a streamlined, single-control mechanism for managing window f
 
 ## Installation
 
-### Method 1: Prebuilt Disk Image (Recommended - No Setup Required)
+### Method 1: Prebuilt Disk Image
 
-DropShelf is distributed as a completely self-contained macOS application. No Xcode, Swift toolchain, or developer tools are required.
+The base app does not require Xcode or Swift developer tools. The optional Quality model is a separate download. Current ad-hoc-signed builds are not notarized and may not be accepted by Gatekeeper on every Mac. Use the official release and verify its checksum where supplied; do not disable system security protections to install it.
 
 1. Download the latest **[DropShelf.dmg](https://github.com/hamidarslan/DropShelf-macOS/releases/latest/download/DropShelf.dmg)** from the [Releases](https://github.com/hamidarslan/DropShelf-macOS/releases) page.
 2. Open `DropShelf.dmg`.
@@ -292,7 +292,15 @@ Developed and maintained by **Arslan Hamid** ([@hamidarslan](https://github.com/
 
 ## License
 
-This project is licensed under the terms of the [MIT License](LICENSE).
+This project is licensed under the terms of the [MIT License](LICENSE). Third-party components retain their own licenses.
+
+| Project information | Documentation |
+| --- | --- |
+| Licensing and attribution | [Third-party notices](THIRD_PARTY_NOTICES.md) |
+| Privacy and permissions | [Privacy and data handling](PRIVACY.md), [security policy](SECURITY.md) |
+| Safe use and distribution | [Usage notes](USAGE.md), [release compliance checklist](docs/RELEASE_COMPLIANCE.md) |
+| Contributions and community | [Contribution guidelines](CONTRIBUTING.md), [code of conduct](CODE_OF_CONDUCT.md) |
+| Help and reporting | [Support](SUPPORT.md) |
 
 ## Regression checks
 
