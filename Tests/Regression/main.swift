@@ -32,8 +32,13 @@ func file(_ relative: String, _ content: String) throws -> URL {
     return url
 }
 var drag = ContentDragSession(lastChangeCount: 10)
+check(!drag.needsTypeInspection(changeCount: 10, mouseDown: false, enabled: true), "Idle samples do not request drag pasteboard types")
+check(!drag.needsTypeInspection(changeCount: 10, mouseDown: true, enabled: true), "Stale revisions do not request drag pasteboard types")
+check(drag.needsTypeInspection(changeCount: 11, mouseDown: true, enabled: true), "Only fresh held candidate drags request pasteboard types")
+check(!drag.needsTypeInspection(changeCount: 11, mouseDown: true, enabled: false), "Disabled auto-show does not inspect drag types")
 check(!drag.observe(changeCount: 10, hasContent: true, mouseDown: true, enabled: true), "Window movement with unchanged pasteboard does not start content drag")
 check(drag.observe(changeCount: 11, hasContent: true, mouseDown: true, enabled: true), "Fresh content drag starts immediately without shake or edge movement")
+check(!drag.needsTypeInspection(changeCount: 12, mouseDown: true, enabled: true), "Active native drag does not repeatedly enumerate types")
 check(ContentDragSession.shouldSummonOnStart(enabled: true, shakeOnly: false), "Default mode summons shelf on drag start")
 check(!ContentDragSession.shouldSummonOnStart(enabled: true, shakeOnly: true), "Shake-only mode suppresses immediate summon")
 check(!ContentDragSession.shouldSummonOnStart(enabled: false, shakeOnly: false), "Disabled automatic showing stays disabled")
@@ -50,6 +55,10 @@ check(!drag.observe(changeCount: 15, hasContent: false, mouseDown: true, enabled
 // Exercise the real monitor and panel with deterministic native input samples.
 // No events are posted to Finder and the user's drag pasteboard is untouched.
 let dragController = FloatingPanelController()
+check(!(dragController.panel.contentView is ShelfDropHostingView), "Stable AppKit container owns drag destination independently of SwiftUI hosting")
+check(dragController.panel.contentView?.registeredDraggedTypes.contains(.init("org.chromium.chromium-initiated-drag")) == true, "Chrome native drag marker registered on stable destination")
+check(dragController.panel.shelfDropHost?.registeredDraggedTypes.isEmpty == true, "Only the dedicated native destination registers drag types")
+
 final class DragTestPanel: FloatingPanel {
     var orderOutCount = 0
     override func orderOut(_ sender: Any?) {
@@ -59,7 +68,7 @@ final class DragTestPanel: FloatingPanel {
 }
 final class DragInfoStub: NSObject, NSDraggingInfo {
     var draggingDestinationWindow: NSWindow? { nil }
-    var draggingSourceOperationMask: NSDragOperation { .copy }
+    var draggingSourceOperationMask: NSDragOperation = .copy
     var draggingLocation: NSPoint { .zero }
     var draggedImageLocation: NSPoint { .zero }
     var draggedImage: NSImage? { nil }
@@ -83,7 +92,7 @@ let dragPanel = DragTestPanel(contentRect: dragController.panel.frame)
 dragPanel.contentView = dragController.panel.contentView
 dragPanel.alphaValue = 0
 dragController.panel = dragPanel
-let dragHost = dragController.panel.contentView as! ShelfDropHostingView
+let dragHost = dragController.panel.shelfDropHost!
 let monitor = GlobalDragMonitor.shared
 store.autoShowOnDrag = true
 store.shakeOnlyToShow = false
@@ -201,7 +210,43 @@ RunLoop.main.run(until: Date().addingTimeInterval(0.2))
 dragCheck(store.isCollapsed && !store.autoCollapseAfterDrop, "Hover-origin expansion returns to its tab only after release")
 store.items = []
 store.isCollapsed = false
+// Chrome may report mouse-up before AppKit finishes negotiating the destination.
+sample(0, time: 29, revision: 529)
+store.isDraggingOverShelf = true
+monitor.processDragSample(changeCount: 529, hasContent: true, mouseDown: false,
+                          location: insidePanel, time: 29.1)
+dragHost.draggingExited(nil) // transient native destination handoff
+RunLoop.main.run(until: Date().addingTimeInterval(2.0))
+dragCheck(store.isPanelVisible, "Mouse release over an empty shelf survives a two-second browser drop handoff")
+dragCheck(store.isContentDragActive, "Native target remains in active drag state until AppKit settles")
+let delayedDrop = DragInfoStub()
+delayedDrop.draggingPasteboard.clearContents()
+delayedDrop.draggingPasteboard.setString("Delayed browser drop fixture", forType: .string)
+dragCheck(dragHost.performDragOperation(delayedDrop), "Delayed AppKit drop callback is still accepted")
+drain()
+dragCheck(!store.items.isEmpty, "Delayed browser drop retains the item")
+dragHost.concludeDragOperation(delayedDrop)
+dragHost.draggingEnded(delayedDrop)
+delayedDrop.draggingPasteboard.releaseGlobally()
+sample(0, time: 29.6, down: false, revision: 529)
+store.items = []
+store.isCollapsed = false
+sample(0, time: 29.7, revision: 530)
+store.isDraggingOverShelf = true
+monitor.processDragSample(changeCount: 530, hasContent: true, mouseDown: false,
+                          location: insidePanel, time: 29.8)
+dragController.panel.draggingExited(nil)
+RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+dragCheck(store.isPanelVisible, "Window fallback exit does not hide a still-settling drop")
+RunLoop.main.run(until: Date().addingTimeInterval(GlobalDragMonitor.nativeDropGrace))
+dragCheck(!store.isPanelVisible && !store.isDraggingOverShelf, "Abandoned native drop times out and dismisses safely")
 let dragInfo = DragInfoStub()
+dragInfo.draggingSourceOperationMask = .link
+check(DropProcessor.acceptableDragOperation(dragInfo) == .link, "Link-only browser drag negotiates permitted operation")
+dragInfo.draggingSourceOperationMask = .move
+check(DropProcessor.acceptableDragOperation(dragInfo).isEmpty, "Move-only source is not falsely negotiated as copy")
+dragInfo.draggingSourceOperationMask = .copy
+
 defer { dragInfo.draggingPasteboard.releaseGlobally() }
 sample(0, time: 30, revision: 508)
 dragCheck(store.isPanelVisible && store.isContentDragActive, "Cancellation fixture starts an ordinary tracked drag")
@@ -369,4 +414,62 @@ check(DropProcessor.handleDrop(sender: manualCollapseDrag), "Drop succeeds with 
 RunLoop.main.run(until: Date().addingTimeInterval(0.45))
 check(!store.isCollapsed && !store.items.isEmpty, "Shelf stays expanded after dropping a file when auto-collapse is disabled")
 store.items = []
+do {
+let chromeDownload = root.appendingPathComponent("download.txt")
+try Data("synthetic download".utf8).write(to: chromeDownload)
+let download = DragInfoStub()
+defer { download.draggingPasteboard.releaseGlobally() }
+download.draggingPasteboard.clearContents()
+download.draggingPasteboard.writeObjects([chromeDownload as NSURL])
+check(DropProcessor.handleDrop(sender: download), "NSURL-only download drop accepted")
+drain()
+check(store.items.first?.fileURLs == [chromeDownload], "NSURL-only download retains actual local file")
+store.items = []
+let chromeBitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+for x in 0..<2 { for y in 0..<2 { chromeBitmap.setColor(.red, atX: x, y: y) } }
+let chromePNG = chromeBitmap.representation(using: .png, properties: [:])!
+let raw = DragInfoStub()
+defer { raw.draggingPasteboard.releaseGlobally() }
+let imageItem = NSPasteboardItem()
+imageItem.setData(chromePNG, forType: .png)
+imageItem.setString("https://example.invalid/image.png", forType: .URL)
+raw.draggingPasteboard.clearContents()
+raw.draggingPasteboard.writeObjects([imageItem])
+check(DropProcessor.handleDrop(sender: raw), "Raw image with URL metadata accepted")
+drain()
+let chromeStaged = store.items.first?.fileURLs.first
+check(chromeStaged?.isFileURL == true && chromeStaged.map(ActionExecutor.isStagedFile) == true, "Raw image becomes local staged file, not link")
+check(chromeStaged.flatMap { $0.isFileURL ? try? Data(contentsOf: $0) : nil } == chromePNG, "Raw image bytes preserved")
+if let chromeStaged, ActionExecutor.isStagedFile(chromeStaged) { try? fm.removeItem(at: chromeStaged.deletingLastPathComponent()) }
+store.items = []
+let rawOnly = DragInfoStub()
+defer { rawOnly.draggingPasteboard.releaseGlobally() }
+rawOnly.draggingPasteboard.clearContents()
+rawOnly.draggingPasteboard.setData(chromePNG, forType: .png)
+check(DropProcessor.handleDrop(sender: rawOnly), "Raw image-only drop accepted")
+drain()
+let staged2 = store.items.first?.fileURLs.first
+check(staged2.flatMap { $0.isFileURL ? try? Data(contentsOf: $0) : nil } == chromePNG, "Raw image-only bytes preserved")
+if let staged2, ActionExecutor.isStagedFile(staged2) { try? fm.removeItem(at: staged2.deletingLastPathComponent()) }
+store.items = []
+let mixed = DragInfoStub()
+defer { mixed.draggingPasteboard.releaseGlobally() }
+let mixedItem = NSPasteboardItem()
+mixedItem.setString(chromeDownload.absoluteString, forType: .fileURL)
+mixedItem.setString("public.png", forType: .init("com.apple.pasteboard.promised-file-content-type"))
+mixedItem.setData(chromePNG, forType: .png)
+mixed.draggingPasteboard.clearContents()
+mixed.draggingPasteboard.writeObjects([mixedItem])
+check(DropProcessor.handleDrop(sender: mixed), "Mixed Chrome-style file/promise/image drop accepted")
+drain()
+check(store.items.first?.fileURLs == [chromeDownload] && store.pendingFilePromises == 0, "Existing downloaded file wins over promise and raster preview")
+store.items = []
+let disguised = DragInfoStub()
+defer { disguised.draggingPasteboard.releaseGlobally() }
+disguised.draggingPasteboard.clearContents()
+disguised.draggingPasteboard.setData(Data("<svg xmlns=\"http://www.w3.org/2000/svg\"><script>never execute</script></svg>".utf8), forType: .png)
+check(!DropProcessor.handleDrop(sender: disguised), "Disguised active format rejected without staging")
+drain()
+check(store.items.isEmpty && store.pendingFilePromises == 0, "Invalid image leaves shelf unchanged")
+}
 print("All \(checks) regression checks passed")

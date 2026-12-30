@@ -24,6 +24,10 @@ func check(_ condition: Bool, _ label: String) {
     var conflictMessage = ""
     var hidingUnavailableReason: String?
     var requiresDedicatedArrow = false
+    var requiresAccessibilityVerification = false
+    var accessibilitySettingsRequests = 0
+    var accessibilitySettingsOpenSucceeds = true
+    func openAccessibilitySettings() -> Bool { accessibilitySettingsRequests += 1; return accessibilitySettingsOpenSucceeds }
     var requiresVisibilityConfirmation = false
     var allowsVisibilityTrial = true
     var platformSignature = "27.0"
@@ -82,6 +86,17 @@ var now = Date(timeIntervalSince1970: 1_000)
 let controller = MenuBarOrganizerController(defaults: defaults, runtime: runtime,
     now: { now }, schedule: scheduler.schedule)
 check(!controller.enabled && !controller.isRunning, "fresh organizer is opt-in")
+controller.requestAccessibilityVerification()
+check(runtime.accessibilitySettingsRequests == 0, "unsupported runtime does not open Accessibility settings")
+runtime.requiresAccessibilityVerification = true
+controller.requestAccessibilityVerification()
+check(runtime.accessibilitySettingsRequests == 1, "verification button explicitly opens Accessibility settings")
+runtime.accessibilitySettingsOpenSucceeds = false
+controller.requestAccessibilityVerification()
+check(runtime.accessibilitySettingsRequests == 2 && controller.statusMessage.contains("Privacy & Security"), "failed settings link gives manual directions")
+runtime.requiresAccessibilityVerification = false
+runtime.accessibilitySettingsOpenSucceeds = true
+
 check(controller.autoHide && controller.delay == 10 && controller.startHidden,
       "fresh preferences support automatic startup hiding")
 controller.delay = .nan

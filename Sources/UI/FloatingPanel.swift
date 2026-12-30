@@ -9,21 +9,22 @@ private let supportedDragTypes: [NSPasteboard.PasteboardType] = [
     .string,
     .html,
     .rtf,
-    .tiff,
-    .png
-] + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
+    .init("public.image"),
+    .init("org.chromium.chromium-initiated-drag"),
+    .init("org.chromium.chromium-renderer-initiated-drag"),
+    .init("com.apple.pasteboard.promised-file-url"),
+    .init("com.apple.pasteboard.promised-file-content-type")
+] + DropProcessor.rasterTypes + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
 
 public class ShelfDropHostingView: NSHostingView<DropShelfView> {
     public override var acceptsFirstResponder: Bool { true }
 
     public required init(rootView: DropShelfView) {
         super.init(rootView: rootView)
-        registerForDraggedTypes(supportedDragTypes)
     }
 
     public required init?(coder: NSCoder) {
         super.init(coder: coder)
-        registerForDraggedTypes(supportedDragTypes)
     }
 
     private var trackingArea: NSTrackingArea?
@@ -59,23 +60,25 @@ public class ShelfDropHostingView: NSHostingView<DropShelfView> {
     }
 
     public override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        DropProcessor.dragTrace("hosting view entered mask=\(sender.draggingSourceOperationMask.rawValue)")
         ShelfStore.shared.panelController?.cancelMenuBarAutoDismissTimer()
         checkExpandFromEdgeTab(sender: sender)
         DropProcessor.updateDraggingHover(sender: sender, view: self)
-        return .copy
+        return DropProcessor.acceptableDragOperation(sender)
     }
 
     public override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
         checkExpandFromEdgeTab(sender: sender)
         DropProcessor.updateDraggingHover(sender: sender, view: self)
-        return .copy
+        return DropProcessor.acceptableDragOperation(sender)
     }
 
     public override func draggingExited(_ sender: NSDraggingInfo?) {
+        DropProcessor.dragTrace("hosting view exited")
         ShelfStore.shared.isDraggingOverShelf = false
         ShelfStore.shared.targetedAction = nil
         // The monitor handles idle dismissal and restores temporary expansion at drag end.
-        guard !ShelfStore.shared.isContentDragActive else { return }
+        guard !ShelfStore.shared.isContentDragActive && !GlobalDragMonitor.shared.isAwaitingNativeDrop else { return }
 
         if ShelfStore.shared.section == .files && ShelfStore.shared.items.isEmpty && ShelfStore.shared.pendingFilePromises == 0 && !OperationCoordinator.shared.isRunning {
             ShelfStore.shared.isCollapsed = false
@@ -110,6 +113,7 @@ public class ShelfDropHostingView: NSHostingView<DropShelfView> {
     }
 
     public override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        DropProcessor.dragTrace("hosting view preparing drop")
         return true
     }
 
@@ -117,6 +121,7 @@ public class ShelfDropHostingView: NSHostingView<DropShelfView> {
         ShelfStore.shared.isDraggingOverShelf = false
         ShelfStore.shared.targetedAction = nil
         let handled = DropProcessor.handleDrop(sender: sender, view: self)
+        DropProcessor.dragTrace("hosting view drop handled=\(handled)")
         if !handled && ShelfStore.shared.section == .files && ShelfStore.shared.items.isEmpty && ShelfStore.shared.pendingFilePromises == 0 && !OperationCoordinator.shared.isRunning {
             ShelfStore.shared.isCollapsed = false
             ShelfStore.shared.isPeekingFromEdgeTab = false
@@ -138,6 +143,7 @@ public class ShelfDropHostingView: NSHostingView<DropShelfView> {
     }
 
     public override func draggingEnded(_ sender: NSDraggingInfo) {
+        DropProcessor.dragTrace("hosting view native drag ended")
         GlobalDragMonitor.shared.handleAppKitDragEnded()
         ShelfStore.shared.isDraggingOverShelf = false
         ShelfStore.shared.targetedAction = nil
@@ -150,9 +156,83 @@ public class ShelfDropHostingView: NSHostingView<DropShelfView> {
     }
 }
 
+// Own the native drag destination outside SwiftUI's hosting view. Refreshed when
+// the view attaches to a window and before a hidden shelf becomes visible.
+final class ShelfDropContainerView: NSView {
+    let host: ShelfDropHostingView
+    init(host: ShelfDropHostingView) {
+        self.host = host
+        super.init(frame: host.frame)
+        host.unregisterDraggedTypes()
+        host.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(host)
+        NSLayoutConstraint.activate([
+            host.leadingAnchor.constraint(equalTo: leadingAnchor), host.trailingAnchor.constraint(equalTo: trailingAnchor),
+            host.topAnchor.constraint(equalTo: topAnchor), host.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+        refreshRegistration()
+    }
+    required init?(coder: NSCoder) { nil }
+    func refreshRegistration() {
+        // Register once: re-registering mid-session invalidates AppKit's target.
+        if Set(registeredDraggedTypes) != Set(supportedDragTypes) { registerForDraggedTypes(supportedDragTypes) }
+    }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { refreshRegistration() }
+    }
+    private var lastHoverTrace: String?
+    private func negotiate(_ sender: NSDraggingInfo, phase: String) -> NSDragOperation {
+        let operation = DropProcessor.acceptableDragOperation(sender)
+        let summary = "native \(phase) seq=\(sender.draggingSequenceNumber) mask=\(sender.draggingSourceOperationMask.rawValue) returned=\(operation.rawValue) visible=\(window?.isVisible ?? false) items=\(sender.numberOfValidItemsForDrop)"
+        if summary != lastHoverTrace { DropProcessor.dragTrace(summary); lastHoverTrace = summary }
+        return operation
+    }
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        lastHoverTrace = nil
+        let operation = negotiate(sender, phase: "entered")
+        ShelfStore.shared.panelController?.cancelMenuBarAutoDismissTimer()
+        host.checkExpandFromEdgeTab(sender: sender)
+        DropProcessor.updateDraggingHover(sender: sender, view: host)
+        return operation
+    }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let operation = negotiate(sender, phase: "updated")
+        host.checkExpandFromEdgeTab(sender: sender)
+        DropProcessor.updateDraggingHover(sender: sender, view: host)
+        return operation
+    }
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        lastHoverTrace = nil
+        host.draggingExited(sender)
+    }
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        DropProcessor.dragTrace("native preparing drop")
+        return !DropProcessor.acceptableDragOperation(sender).isEmpty
+    }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let handled = DropProcessor.handleDrop(sender: sender, view: host)
+        DropProcessor.dragTrace("native drop handled=\(handled)")
+        if ShelfStore.shared.isDraggingOverShelf { ShelfStore.shared.isDraggingOverShelf = false }
+        if ShelfStore.shared.targetedAction != nil { ShelfStore.shared.targetedAction = nil }
+        return handled
+    }
+    override func concludeDragOperation(_ sender: NSDraggingInfo?) { host.concludeDragOperation(sender) }
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        lastHoverTrace = nil
+        host.draggingEnded(sender)
+    }
+}
+
 public class FloatingPanel: NSPanel, NSDraggingDestination {
     override public var canBecomeKey: Bool { true }
     override public var canBecomeMain: Bool { false }
+    var shelfDropHost: ShelfDropHostingView? {
+        (contentView as? ShelfDropContainerView)?.host ?? (contentView as? ShelfDropHostingView)
+    }
+    func refreshDropRegistration() {
+        (contentView as? ShelfDropContainerView)?.refreshRegistration()
+    }
 
     public init(contentRect: NSRect) {
         super.init(
@@ -172,8 +252,7 @@ public class FloatingPanel: NSPanel, NSDraggingDestination {
         self.acceptsMouseMovedEvents = true
         self.allowsToolTipsWhenApplicationIsInactive = true
 
-        // Register window itself as a fallback dragging destination
-        registerForDraggedTypes(supportedDragTypes)
+        // The dedicated content view is the sole registered destination.
     }
 
     public override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -210,21 +289,23 @@ public class FloatingPanel: NSPanel, NSDraggingDestination {
 
     // MARK: - NSDraggingDestination on NSPanel
     public func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        (self.contentView as? ShelfDropHostingView)?.checkExpandFromEdgeTab(sender: sender)
-        DropProcessor.updateDraggingHover(sender: sender, view: self.contentView)
-        return .copy
+        DropProcessor.dragTrace("panel entered mask=\(sender.draggingSourceOperationMask.rawValue)")
+        shelfDropHost?.checkExpandFromEdgeTab(sender: sender)
+        DropProcessor.updateDraggingHover(sender: sender, view: shelfDropHost ?? self.contentView)
+        return DropProcessor.acceptableDragOperation(sender)
     }
 
     public func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        (self.contentView as? ShelfDropHostingView)?.checkExpandFromEdgeTab(sender: sender)
-        DropProcessor.updateDraggingHover(sender: sender, view: self.contentView)
-        return .copy
+        shelfDropHost?.checkExpandFromEdgeTab(sender: sender)
+        DropProcessor.updateDraggingHover(sender: sender, view: shelfDropHost ?? self.contentView)
+        return DropProcessor.acceptableDragOperation(sender)
     }
 
     public func draggingExited(_ sender: NSDraggingInfo?) {
+        DropProcessor.dragTrace("panel exited")
         ShelfStore.shared.isDraggingOverShelf = false
         ShelfStore.shared.targetedAction = nil
-        guard !ShelfStore.shared.isContentDragActive else { return }
+        guard !ShelfStore.shared.isContentDragActive && !GlobalDragMonitor.shared.isAwaitingNativeDrop else { return }
         if ShelfStore.shared.section == .files && ShelfStore.shared.items.isEmpty && ShelfStore.shared.pendingFilePromises == 0 && !OperationCoordinator.shared.isRunning {
             ShelfStore.shared.isCollapsed = false
             ShelfStore.shared.isPeekingFromEdgeTab = false
@@ -239,13 +320,15 @@ public class FloatingPanel: NSPanel, NSDraggingDestination {
     }
 
     public func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        DropProcessor.dragTrace("panel preparing drop")
         return true
     }
 
     public func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         ShelfStore.shared.isDraggingOverShelf = false
         ShelfStore.shared.targetedAction = nil
-        let handled = DropProcessor.handleDrop(sender: sender, view: self.contentView)
+        let handled = DropProcessor.handleDrop(sender: sender, view: shelfDropHost ?? self.contentView)
+        DropProcessor.dragTrace("panel drop handled=\(handled)")
         if !handled && ShelfStore.shared.section == .files && ShelfStore.shared.items.isEmpty && ShelfStore.shared.pendingFilePromises == 0 && !OperationCoordinator.shared.isRunning {
             ShelfStore.shared.isCollapsed = false
             ShelfStore.shared.isPeekingFromEdgeTab = false
@@ -267,6 +350,7 @@ public class FloatingPanel: NSPanel, NSDraggingDestination {
     }
 
     public func draggingEnded(_ sender: NSDraggingInfo) {
+        DropProcessor.dragTrace("panel native drag ended")
         GlobalDragMonitor.shared.handleAppKitDragEnded()
         ShelfStore.shared.isDraggingOverShelf = false
         ShelfStore.shared.targetedAction = nil
@@ -297,7 +381,8 @@ public class FloatingPanelController: NSObject {
 
         panel = FloatingPanel(contentRect: initialRect)
         let hostingView = ShelfDropHostingView(rootView: DropShelfView())
-        panel.contentView = hostingView
+        panel.contentView = ShelfDropContainerView(host: hostingView)
+        panel.refreshDropRegistration()
         panel.alphaValue = 0
 
         ShelfStore.shared.panelController = self
@@ -323,12 +408,12 @@ public class FloatingPanelController: NSObject {
         let visibleFrame = calculateVisibleFrame(screen: screen)
         let hiddenFrame = calculateHiddenFrame(screen: screen)
 
-        panel.setFrame(hiddenFrame, display: false)
-        panel.orderFrontRegardless()
-
+        panel.refreshDropRegistration()
         ShelfStore.shared.isPanelVisible = true
 
         if animated {
+            panel.setFrame(hiddenFrame, display: false)
+            panel.orderFrontRegardless()
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.28
                 context.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -338,6 +423,7 @@ public class FloatingPanelController: NSObject {
         } else {
             panel.setFrame(visibleFrame, display: true)
             panel.alphaValue = 1.0
+            panel.orderFrontRegardless()
         }
     }
 
@@ -413,7 +499,8 @@ public class FloatingPanelController: NSObject {
             if NSMouseInRect(mouseLoc, self.panel.frame, false) {
                 return
             }
-            if ShelfStore.shared.section == .files && ShelfStore.shared.items.isEmpty && !ShelfStore.shared.isDraggingOverShelf {
+            if ShelfStore.shared.section == .files && ShelfStore.shared.items.isEmpty && !ShelfStore.shared.isDraggingOverShelf &&
+                !ShelfStore.shared.isContentDragActive && !GlobalDragMonitor.shared.isAwaitingNativeDrop {
                 self.hide(animated: true)
             }
         }
