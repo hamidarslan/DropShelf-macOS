@@ -24,6 +24,15 @@ ZOPFLI_SHA256=e955a7739f71af37ef3349c4fa141c648e8775bceb2195be07e86f8e638814bd
 OXIPNG_VERSION=10.2.1
 OXIPNG_SHA256=7039fcfc78e8aa1ed2b57d848057a0296f082e92b3e1807ac65402d10d926764
 
+# New Oxipng versions need a new reviewed dependency notice inventory.
+NOTICE_TEXT="$LICENSE_DIR/oxipng-${OXIPNG_VERSION}-dependency-notices.txt"
+NOTICE_INDEX="$LICENSE_DIR/oxipng-${OXIPNG_VERSION}-dependency-inventory.json"
+if [[ ! -s "$NOTICE_TEXT" || ! -s "$NOTICE_INDEX" ]]; then
+    echo "Missing version-matched Oxipng dependency notices; review the new upstream lockfile first." >&2
+    exit 1
+fi
+[[ "$(shasum -a 256 "$NOTICE_TEXT" | awk '{print $1}')" == "$(plutil -extract noticeFileSHA256 raw -o - "$NOTICE_INDEX")" ]] || { echo "Oxipng dependency notice integrity mismatch." >&2; exit 1; }
+
 mkdir -p "$DOWNLOAD_DIR" "$EMPTY_PKGCONFIG"
 
 fetch() {
@@ -197,7 +206,9 @@ QPDF_ZOPFLI=force "$BIN_DIR/qpdf" --zopfli | grep -F "zopfli is active" >/dev/nu
 "$BIN_DIR/oxipng" --version | grep -F "oxipng ${OXIPNG_VERSION}" >/dev/null
 
 cp "$SOURCE_DIR/qpdf-${QPDF_VERSION}/LICENSE.txt" "$LICENSE_DIR/qpdf-LICENSE.txt"
+cp "$SOURCE_DIR/qpdf-${QPDF_VERSION}/NOTICE.md" "$LICENSE_DIR/qpdf-NOTICE.md"
 cp "$SOURCE_DIR/libjpeg-turbo-${JPEG_VERSION}/LICENSE.md" "$LICENSE_DIR/libjpeg-turbo-LICENSE.md"
+cp "$SOURCE_DIR/libjpeg-turbo-${JPEG_VERSION}/README.ijg" "$LICENSE_DIR/libjpeg-turbo-README.ijg"
 cp "$SOURCE_DIR/zopfli-zopfli-${ZOPFLI_VERSION}/COPYING" "$LICENSE_DIR/zopfli-COPYING"
 cp "$SOURCE_DIR/oxipng-${OXIPNG_VERSION}-aarch64-apple-darwin/LICENSE" "$LICENSE_DIR/oxipng-LICENSE"
 

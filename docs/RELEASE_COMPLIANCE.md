@@ -1,0 +1,35 @@
+# Release readiness and regulatory review
+
+**Reviewed 30 December 2026. Scope: public MIT-licensed macOS repository and Build 79 behavior.** This is a practical release checklist, not a declaration of conformity, a legal opinion, or a claim that DropShelf has been approved by Apple or a regulator.
+
+## Current release posture
+
+- MIT project license retained. Third-party components have their own notice and license terms. The repository provides pinned sources, checksums and a conservative dependency-notice inventory.
+- Current build script produces an ad-hoc-signed, Hardened Runtime app; it is not Developer ID signed or notarized, and App Sandbox is not enabled. The current build is not an App Store submission.
+- No DropShelf analytics service or user account is implemented. Optional downloads, support and sharing have separate data-handling implications.
+- Existing releases should not be represented as retroactively including newly added notices; rebuild and verify future distribution packages.
+
+## Release gate
+
+| Area | Check before distributing a new public binary |
+| --- | --- |
+| Licensing | Confirm original copyright and MIT text, all direct/transitive dependency licenses, notice and source obligations; preserve exact texts in the distributable package. Review asset, font, icon and model provenance. For Oxipng, reconcile the lockfile superset against the actual target linkage and upstream build, including Rust standard-library notices where applicable. |
+| Security | Run regression/CI/security checks; inspect new dependencies and scripts before execution; retain pinned hashes and software-component inventory; privately triage vulnerabilities and maintain a patch/release process. |
+| Distribution | Verify each nested executable and app signature; for general distribution, obtain appropriate Developer ID signing, notarize and verify Gatekeeper on a clean supported Mac. For Mac App Store distribution, assess App Sandbox, feature entitlement feasibility and current review requirements separately. |
+| Privacy | Verify actual processing, default controls, retention, network requests, third-party SDK use and privacy manifest. Review public support channels, legal roles, required disclosure and user rights. |
+| User safety | Check file operation and undo/cleanup behavior, clipboard retention and permission loss, auto-quit exceptions, accessibility recovery, and live drag/drop tests. |
+| Packaging | Inspect exact signed DMG/app, notice files, SHA-256, version, architecture, minimum macOS requirement, clean-install/upgrade behavior, and rollback. Ensure release notes do not overstate validation. |
+
+## Regulatory considerations
+
+- **EU GDPR (Regulation 2016/679)**: applicability depends on the processing and parties' roles. Local personal household use has a specific exception; this does not automatically exempt professional use, a developer's support handling, or a future hosted service. If the maintainer acts as controller of collected personal data, assess Article 5 principles, Article 6 legal basis, Article 13 disclosure, Article 25 privacy by design and Article 32 security. Confirm accurate contact, rights, retention and recipients before publishing a legal privacy notice for such processing. [Official GDPR text](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=celex%3A32016R0679).
+- **EU Cyber Resilience Act (Regulation 2024/2847)**: the distinction between noncommercial open-source publication and supplying software in commercial activity matters; a public MIT repository alone does not determine applicability. If DropShelf is offered commercially or the role changes, assess scope, risk classification, vulnerability handling, support period, technical documentation and any applicable conformity assessment or marking. The Commission states that applicable manufacturer reporting obligations began on 11 September 2026 and main obligations apply from 11 December 2027. Do not assume the project is exempt or claim CE compliance without assessment. [Official CRA text, recitals 15–20 and Article 71](https://eur-lex.europa.eu/eli/reg/2024/2847/oj/eng), [open-source guidance](https://digital-strategy.ec.europa.eu/en/policies/cra-open-source), [reporting guidance](https://digital-strategy.ec.europa.eu/en/policies/cra-reporting), [CRA overview](https://digital-strategy.ec.europa.eu/en/policies/cyber-resilience-act).
+- **EU AI Act (Regulation 2024/1689)**: the optional background-removal model is used as an editing tool. Review the intended use and role of the provider if functionality or distribution changes. Article 2(12) provides a conditional open-source exception with express exceptions for high-risk, prohibited and transparency-covered systems; Article 50 should be assessed for relevant synthetic or manipulated outputs. Do not infer universal exemption or market the tool for high-risk uses. [Official AI Act, Articles 2 and 50](https://eur-lex.europa.eu/eli/reg/2024/1689/oj/eng).
+- **Germany and EU consumer/distribution law:** if commercial digital services or paid software are provided, assess provider identification requirements under section 5 DDG and applicable consumer digital-content rules (including the German implementation of Directive 2019/770). Applicability is fact-specific; a repository, free software offer and paid service are not interchangeable. Do not invent a business address, terms of sale or registration number. Obtain approval of necessary legal contact details and commercial terms before publication. [German DDG §5](https://www.gesetze-im-internet.de/ddg/__5.html), [EU digital-content directive](https://eur-lex.europa.eu/legal-content/en/ALL/?uri=CELEX%3A32019L0770).
+- **Apple distribution:** follow Apple's [notarization guidance](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) and current [privacy manifest guidance](https://developer.apple.com/documentation/bundleresources/privacy-manifest-files). Check [required-reason APIs](https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api) across all executable components. A local ad-hoc signature or an existing manifest does not prove notarization, App Store acceptance or regulatory compliance.
+
+Before commercial distribution or hosting services, obtain qualified advice in the intended jurisdictions. Reassess consumer, accessibility, product liability, intellectual-property, sanctions/export, and tax obligations according to the actual product, customers, markets and business model. Do not treat this list as a universal set of requirements.
+
+## Verification and release records
+
+Keep the exact release commit, build and CI results, dependency inventory, notice hashes, privacy review, signature/notarization results if applicable, and release artifact checksums together. The [reference and license verification record](REFERENCE_AUDIT.md) identifies source evidence for this documentation. Reverify reference and license evidence after changes instead of relying on the previous sign-off.
