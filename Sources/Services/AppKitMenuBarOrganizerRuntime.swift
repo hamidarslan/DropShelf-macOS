@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import Carbon
 import OSLog
 
@@ -27,6 +28,14 @@ final class AppKitMenuBarOrganizerRuntime: MenuBarOrganizerRuntime {
     private let logger = Logger(subsystem: "com.dropshelf.macos", category: "MenuBar")
     var requiresAccessibilityVerification: Bool { modern }
     var requiresDedicatedArrow: Bool { modern }
+    func openAccessibilitySettings() -> Bool {
+        // Request trust so macOS can register the app, then explicitly open the pane.
+        // Both are user-initiated here; DropShelf never grants its own permission.
+        let promptKey = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        _ = AXIsProcessTrustedWithOptions([promptKey: true] as CFDictionary)
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") else { return false }
+        return NSWorkspace.shared.open(url)
+    }
     private var modern: Bool { ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 }
     var hidingUnavailableReason: String? {
         guard modern else { return nil }

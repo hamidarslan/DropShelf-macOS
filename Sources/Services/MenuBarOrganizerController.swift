@@ -36,6 +36,7 @@ protocol MenuBarOrganizerRuntime: AnyObject {
     var conflictingOrganizerRunning: Bool { get }
     func quitConflictingOrganizer() -> Bool
     func refreshCapabilities()
+    func openAccessibilitySettings() -> Bool
     func start(anchor: NSStatusItem, controller: MenuBarOrganizerController)
     func stop()
     func apply(hidden: Bool, separateToggle: Bool, intent: MenuBarHideIntent,
@@ -49,6 +50,7 @@ extension MenuBarOrganizerRuntime {
     var requiresAccessibilityVerification: Bool { false }
     var requiresDedicatedArrow: Bool { false }
     func refreshCapabilities() {}
+    func openAccessibilitySettings() -> Bool { false }
 }
 
 @MainActor
@@ -303,9 +305,12 @@ final class MenuBarOrganizerController: NSObject, ObservableObject {
     }
     func requestAccessibilityVerification() {
         guard runtime.requiresAccessibilityVerification else { return }
-        let promptKey = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-        _ = AXIsProcessTrustedWithOptions([promptKey: true] as CFDictionary)
+        let opened = runtime.openAccessibilitySettings()
+        runtime.refreshCapabilities()
         updateStatus()
+        if !opened {
+            statusMessage = "Open System Settings › Privacy & Security › Accessibility to enable DropShelf."
+        }
     }
     func completeSetup() {
         guard enabled && isRunning && hidingAvailable else { return }

@@ -36,6 +36,10 @@ struct ContentDragSession {
         suppressesActivationUntilMouseUp = suppressUntilMouseUp
     }
 
+    func needsTypeInspection(changeCount: Int, mouseDown: Bool, enabled: Bool) -> Bool {
+        mouseDown && enabled && !suppressesActivationUntilMouseUp && !isActive && changeCount != lastChangeCount
+    }
+
     static func shouldSummonOnStart(enabled: Bool, shakeOnly: Bool) -> Bool {
         enabled && !shakeOnly
     }
@@ -54,6 +58,18 @@ public class GlobalDragMonitor {
     private let dragIdleInterval: TimeInterval = 0.8
     private var dragHistory: [(point: NSPoint, time: TimeInterval)] = []
     private var lastShakeSummonTime: TimeInterval = 0
+    private var dismissalGeneration: UInt64 = 0
+    // A native destination may switch between view and window after the global
+    // mouse-up sample. Do not remove the hit target until AppKit settles.
+    private(set) var isAwaitingNativeDrop = false
+    // Actual Chromium image handoff can take more than 1.5 seconds.
+    // Successful/cancelled native callbacks end immediately; this only bounds missing callbacks.
+    static let nativeDropGrace: TimeInterval = 5.0
+
+    private func invalidatePendingDismissal() {
+        dismissalGeneration &+= 1
+        isAwaitingNativeDrop = false
+    }
 
     private init() {}
 
@@ -99,6 +115,7 @@ public class GlobalDragMonitor {
             localMouseMonitor = nil
         }
 
+        invalidatePendingDismissal()
         session.end()
         ShelfStore.shared.isContentDragActive = false
         lastDragLocation = nil
@@ -113,10 +130,17 @@ public class GlobalDragMonitor {
         let pasteboard = NSPasteboard(name: .drag)
         let mouseDown = mouseDownOverride ?? (
             CGEventSource.buttonState(.combinedSessionState, button: .left)
+                || CGEventSource.buttonState(.hidSystemState, button: .left)
                 || (NSEvent.pressedMouseButtons & 1) != 0
         )
-        processDragSample(changeCount: pasteboard.changeCount,
-                          hasContent: Self.hasDraggableContent(pasteboard: pasteboard),
+        let revision = pasteboard.changeCount
+        let enabled = ShelfStore.shared.autoShowOnDrag
+        // Avoid repeated cross-process type enumeration during a live drag or
+        // while AppKit/Chrome is finishing the drop. Never read payload here.
+        let hasContent = session.isActive || (session.needsTypeInspection(
+            changeCount: revision, mouseDown: mouseDown, enabled: enabled
+        ) && Self.hasDraggableContent(pasteboard: pasteboard))
+        processDragSample(changeCount: revision, hasContent: hasContent,
                           mouseDown: mouseDown, location: NSEvent.mouseLocation,
                           time: ProcessInfo.processInfo.systemUptime)
     }
@@ -125,17 +149,28 @@ public class GlobalDragMonitor {
                            location: NSPoint, time: TimeInterval) {
         let store = ShelfStore.shared
         let wasActive = session.isActive
+        if changeCount != session.lastChangeCount {
+            DropProcessor.dragTrace("monitor revision=\(changeCount) held=\(mouseDown) recognized=\(hasContent) enabled=\(store.autoShowOnDrag)")
+        }
         let started = session.observe(changeCount: changeCount, hasContent: hasContent,
                                       mouseDown: mouseDown, enabled: store.autoShowOnDrag)
-        if store.isContentDragActive != session.isActive {
-            store.isContentDragActive = session.isActive
-        }
         if wasActive && !session.isActive {
-            handleDragEnded(wasDragging: true)
+            DropProcessor.dragTrace("monitor ended content drag")
+            let inside = store.panelController?.panel.frame.contains(location) ?? false
+            let awaiting = store.isDraggingOverShelf || inside
+            DropProcessor.dragTrace("monitor release awaitingNative=\(awaiting)")
+            handleDragEnded(wasDragging: true, deferNativeDrop: awaiting)
+            // Do not publish a SwiftUI state change in the middle of native
+            // operation negotiation. The actual destination settles this state.
+            if !awaiting { store.isContentDragActive = false }
             return
         }
+        if started { invalidatePendingDismissal() }
+        let visibleDragState = session.isActive || isAwaitingNativeDrop
+        if store.isContentDragActive != visibleDragState { store.isContentDragActive = visibleDragState }
         guard session.isActive else { return }
         if started {
+            DropProcessor.dragTrace("monitor began content drag revision=\(changeCount)")
             store.section = .files
             lastDragLocation = location
             lastDragMovementTime = time
@@ -191,7 +226,8 @@ public class GlobalDragMonitor {
     }
 
     func handleAppKitDragEnded() {
-        let wasDragging = session.isActive
+        let wasDragging = session.isActive || isAwaitingNativeDrop
+        invalidatePendingDismissal()
         handleDragEnded(wasDragging: wasDragging, suppressUntilMouseUp: true)
         ShelfStore.shared.isContentDragActive = session.isActive
     }
@@ -208,20 +244,30 @@ public class GlobalDragMonitor {
             }
         }
         if !store.isPanelVisible { store.playSound("Pop") }
-        store.showPanel(animated: true)
+        // Register a fully visible, opaque destination before the active drag arrives.
+        // Animating an off-screen transparent panel during a source drag creates a hit-test race.
+        store.showPanel(animated: false)
     }
 
-    private func handleDragEnded(wasDragging: Bool, suppressUntilMouseUp: Bool = false) {
+    private func handleDragEnded(wasDragging: Bool, suppressUntilMouseUp: Bool = false, deferNativeDrop: Bool = false) {
         session.end(suppressUntilMouseUp: suppressUntilMouseUp)
         lastDragLocation = nil
         lastDragMovementTime = 0
         dragHistory.removeAll()
         guard wasDragging else { return }
 
-        // Allow AppKit's drop callback to enqueue its items before hiding an empty shelf.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-            guard let self = self, !self.session.isActive else { return }
+        invalidatePendingDismissal()
+        isAwaitingNativeDrop = deferNativeDrop
+        let generation = dismissalGeneration
+        // Preserve the actual window through the view/window handoff. No payload
+        // is read during this interval; only AppKit may authorize a drop.
+        DispatchQueue.main.asyncAfter(deadline: .now() + (deferNativeDrop ? Self.nativeDropGrace : 0.15)) { [weak self] in
+            guard let self = self, !self.session.isActive, self.dismissalGeneration == generation else { return }
+            self.isAwaitingNativeDrop = false
             let store = ShelfStore.shared
+            if store.isContentDragActive { store.isContentDragActive = false }
+            store.isDraggingOverShelf = false
+            store.targetedAction = nil
             guard store.section == .files else { return }
             if store.items.isEmpty && store.pendingFilePromises == 0 && !OperationCoordinator.shared.isRunning {
                 store.isCollapsed = false
@@ -253,7 +299,7 @@ public class GlobalDragMonitor {
             NSPasteboard.PasteboardType("public.data"),
             NSPasteboard.PasteboardType("public.item")
         ]
-        return types.contains { validTypes.contains($0) || NSFilePromiseReceiver.readableDraggedTypes.contains($0.rawValue) }
+        return types.contains { validTypes.contains($0) || DropProcessor.rasterTypes.contains($0) || NSFilePromiseReceiver.readableDraggedTypes.contains($0.rawValue) }
     }
 
     // MARK: - Gesture Detectors
